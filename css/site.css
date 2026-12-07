@@ -87,6 +87,9 @@ code { background: rgba(255,255,255,.08); padding: 1px 6px; border-radius: 6px; 
 .btn.block { display: block; width: 100%; }
 .btn.ghost { background: transparent; background-image: none; color: var(--steel); border: 1px solid var(--line2); box-shadow: none; }
 .btn.danger { background: transparent; background-image: none; color: #FF9AA0; border: 1px solid var(--red); box-shadow: none; }
+.btn.wipe { background: var(--red); background-image: none; color: #fff; border: 1px solid var(--red); box-shadow: none; }
+.btn.wipe:disabled { background: transparent; color: var(--mute); border-color: var(--line2); opacity: .7; }
+.wipezone { border-color: var(--red); }
 .btn.small { padding: 8px 14px; min-height: 40px; font-size: 13px; letter-spacing: .06em; }
 .btnrow { margin: 0 -4px; }
 .btnrow .btn, .btnrow .pill { margin: 4px; }
