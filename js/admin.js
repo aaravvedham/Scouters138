@@ -342,7 +342,53 @@
       '<div class="card framed"><h2>Match Schedule</h2><p class="mute small">One match per line: the match number, then the 4 teams in R1 R2 B1 B2 order. Rows copied from the NRL Championship Portal work, e.g. <code>Q01 11:00 AM #159 #127 #181 #288</code>. ' +
       'Playoffs: <code>QF1</code>, <code>SF2</code>, <code>F1</code>. Scouts then get the team filled in when they pick match + robot.</p>' +
       '<textarea class="inp mono" id="schedbox" rows="10">' + esc(schedText(D.schedule)) + '</textarea><button type="button" class="btn small" id="schedbtn" data-act="schedSave" style="margin-top:10px">Save schedule</button><p class="mute small" id="schedmsg"></p></div>' +
-      '<div class="card framed"><h2>About</h2><p class="mute small">Server: ' + esc(N.API) + '<br>Data loaded ' + esc(N.when(D.at)) + '. Match points use the nationals values from the Game Manual.</p></div>';
+      '<div class="card framed"><h2>About</h2><p class="mute small">Server: ' + esc(N.API) + '<br>Data loaded ' + esc(N.when(D.at)) + '. Match points use the nationals values from the Game Manual.</p></div>' +
+      '<div class="card framed wipezone"><h2>Wipe All Data</h2><p class="mute small">Deletes every match entry, every pit entry and the pick list from the server, for everyone. ' +
+      'Use it to clear out test data before the event. The match schedule stays.</p><button type="button" class="btn danger small" data-act="wipeOpen">Wipe all data…</button></div>';
+  }
+
+  /* Wipe all data: the admin password again + a tick box. The red button only works once the box is ticked. */
+  function wipeDialog() {
+    var el = document.createElement('div'), busy = false;
+    el.className = 'modal';
+    el.innerHTML = '<div class="card"><h2>Wipe All Data?</h2>' +
+      '<p class="askq">This deletes <b>' + D.match.length + ' match ' + (D.match.length === 1 ? 'entry' : 'entries') + '</b>, <b>' + D.pit.length + ' pit ' + (D.pit.length === 1 ? 'entry' : 'entries') + '</b> and the pick list, for every phone and laptop.</p>' +
+      '<p class="mute small">This site cannot bring them back. Download the CSVs first if you might need them. The match schedule stays.</p>' +
+      '<span class="lbl">Admin password</span><input id="wipepw" class="inp" type="password" placeholder="Admin password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">' +
+      '<label class="show"><input type="checkbox" id="wipeok"> I understand everything will be deleted</label><p class="err" id="wipeerr"></p>' +
+      '<div class="askrow"><button type="button" class="btn ghost" data-no="1">Cancel</button><button type="button" class="btn wipe" id="wipebtn" disabled>Delete everything</button></div></div>';
+    function box() { return N.$('wipeok'); }
+    function sync() { var b = N.$('wipebtn'); if (b && !busy) b.disabled = !box().checked; }
+    function close() { if (!busy && el.parentNode) el.parentNode.removeChild(el); }
+    function go() {
+      if (busy || !box().checked) return;
+      var pw = N.trim(N.$('wipepw').value);
+      if (!pw) { N.setText('wipeerr', 'Type the admin password.'); N.$('wipepw').focus(); return; }
+      busy = true; N.setText('wipeerr', ''); N.busy('wipebtn', true, 'Deleting…');
+      N.api('wipe', { token: N.adminTok(), password: pw }, function (err, r) {
+        busy = false;
+        if (err) {
+          N.busy('wipebtn', false, 'Delete everything'); sync();
+          if (err.code === 'auth' || err.code === 'admin') { close(); adminErr(err); return; }
+          N.setText('wipeerr', err.code === 'badpw' ? 'That password is not right.' : err.msg + (err.net ? ' Check the internet.' : ''));
+          return;
+        }
+        close();
+        D = null; view = 'rank'; render(); window.scrollTo(0, 0);
+        N.toast('Wiped: ' + N.num(r.match) + ' match and ' + N.num(r.pit) + ' pit entries deleted.');
+      });
+    }
+    el.addEventListener('click', function (ev) {
+      var t = ev.target;
+      if (t === el || (t.getAttribute && t.getAttribute('data-no'))) { close(); return; }
+      if (t.id === 'wipebtn') go();
+      sync();
+    }, false);
+    el.addEventListener('change', sync, false);
+    el.addEventListener('keydown', function (ev) { if (ev.keyCode === 13 && ev.target && ev.target.id === 'wipepw') go(); }, false);
+    document.body.appendChild(el);
+    sync();
+    N.$('wipepw').focus();
   }
   function csvCell(v) { var s = String(v === undefined || v === null ? '' : v); if (/^[=+\-@]/.test(s)) s = "'" + s; return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
   /* Map tiles for the CSV as "column+row:times", columns A-L left to right, rows 1-12 top (Red side) to bottom. */
@@ -444,6 +490,7 @@
       }, true);
     },
     restore: function () { var e = N.finalize(edit); e.del = 0; pushUpdate(e, function (ok) { if (ok) { edit = null; view = back; render(); N.toast('Restored'); } }); },
+    wipeOpen: function () { wipeDialog(); },
     csv: function (el, t) { download('nrl138-' + t + '-' + new Date().toISOString().slice(0, 10) + '.csv', csv(t)); },
     'import': function () {
       var r = N.readCodes(N.$('importbox').value);
