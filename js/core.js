@@ -87,11 +87,9 @@
 
   /* The pit visit: one question per screen. 'many' and 'rates' questions store several fields. */
   N.PIT_STEPS = [
-    { k: 'dt', q: 'What drivetrain does it have?', t: 'one', o: [{ v: 'tank', l: 'Tank / 2-wheel' }, { v: '4wd', l: '4-wheel' }, { v: 'mec', l: 'Mecanum' }, { v: 'omni', l: 'Omni / X-drive' }, { v: 'oth', l: 'Something else' }] },
     { k: 'spd', q: 'How fast does it drive?', t: 'rate', lo: 'Slow', hi: 'Very fast' },
     { k: 'agl', q: 'How well does it turn and line up?', t: 'rate', lo: 'Clumsy', hi: 'Spot on' },
     { q: 'Where does it pick up cores?', t: 'many', o: [{ k: 'pkf', l: 'Floor / Spike Marks' }, { k: 'pks', l: 'Source (from the human player)' }] },
-    { k: 'cap', q: 'How many cores can it hold at once?', t: 'count', max: 12 },
     { q: 'Where can it score cores?', t: 'many', o: [{ k: 'shp', l: 'High Pole' }, { k: 'ssp', l: 'Star Pole' }, { k: 'sdz', l: 'Drop Zone' }, { k: 'sap', l: 'Apex Pole' }] },
     { k: 'vlt', q: 'Can it get golden cores out of the Vault?', t: 'one', o: N.YNU },
     { k: 'smap', q: 'Can it build the Star Map?', t: 'one', o: N.YNU },
