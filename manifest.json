@@ -1,0 +1,15 @@
+{
+  "name": "NeuroForge 138 Scouting",
+  "short_name": "138 Scout",
+  "description": "NRL HYPERDRIVE 2026 scouting for Team 138 NeuroForge",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#070B22",
+  "theme_color": "#0B1236",
+  "icons": [
+    { "src": "img/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "img/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
