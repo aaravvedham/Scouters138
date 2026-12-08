@@ -1,4 +1,4 @@
-/* War Room (admin): rankings, team pages, pick list, entry editing, CSV export, code import, match schedule.
+/* War Room (admin): rankings, team pages, pick list, entry editing, CSV export, code + CSV import, match schedule.
    Needs the admin password; the server checks it and every request carries the signed admin token. */
 (function (N) {
   'use strict';
@@ -335,16 +335,17 @@
     return { sched: out, n: n, bad: bad };
   }
   function toolsHtml() {
-    return '<div class="grid2"><div class="card framed"><h2>Export</h2><p class="mute small">Spreadsheet files (CSV) for Excel or Google Sheets. Deleted entries are left out.</p>' +
+    return '<div class="grid2"><div class="card framed"><h2>Export</h2><p class="mute small">Spreadsheet files (CSV) for Excel or Google Sheets. Deleted entries are left out. Keep a copy: Import CSV can put the entries back.</p>' +
       '<div class="btnrow"><button type="button" class="btn small" data-act="csv" data-v="match">Match CSV</button><button type="button" class="btn small" data-act="csv" data-v="pit">Pit CSV</button></div></div>' +
       '<div class="card framed"><h2>Import Codes</h2><p class="mute small">Paste the codes scouts shared from Your Entries (they start with NRL26:). Codes already saved are skipped.</p>' +
       '<textarea class="inp mono" id="importbox" rows="4" placeholder="NRL26:..."></textarea><button type="button" class="btn small" id="importbtn" data-act="import" style="margin-top:10px">Import</button><p class="mute small" id="importmsg"></p></div></div>' +
+      csvCard() +
       '<div class="card framed"><h2>Match Schedule</h2><p class="mute small">One match per line: the match number, then the 4 teams in R1 R2 B1 B2 order. Rows copied from the NRL Championship Portal work, e.g. <code>Q01 11:00 AM #159 #127 #181 #288</code>. ' +
       'Playoffs: <code>QF1</code>, <code>SF2</code>, <code>F1</code>. Scouts then get the team filled in when they pick match + robot.</p>' +
       '<textarea class="inp mono" id="schedbox" rows="10">' + esc(schedText(D.schedule)) + '</textarea><button type="button" class="btn small" id="schedbtn" data-act="schedSave" style="margin-top:10px">Save schedule</button><p class="mute small" id="schedmsg"></p></div>' +
       '<div class="card framed"><h2>About</h2><p class="mute small">Server: ' + esc(N.API) + '<br>Data loaded ' + esc(N.when(D.at)) + '. Match points use the nationals values from the Game Manual.</p></div>' +
       '<div class="card framed wipezone"><h2>Wipe All Data</h2><p class="mute small">Deletes every match entry, every pit entry and the pick list from the server, for everyone. ' +
-      'Use it to clear out test data before the event. The match schedule stays.</p><button type="button" class="btn danger small" data-act="wipeOpen">Wipe all data…</button></div>';
+      'Use it to clear out test data before the event. The match schedule stays. Download the CSVs first: Import CSV can put the entries back (not the pick list).</p><button type="button" class="btn danger small" data-act="wipeOpen">Wipe all data…</button></div>';
   }
 
   /* Wipe all data: the admin password again + a tick box. The red button only works once the box is ticked. */
@@ -353,7 +354,7 @@
     el.className = 'modal';
     el.innerHTML = '<div class="card"><h2>Wipe All Data?</h2>' +
       '<p class="askq">This deletes <b>' + D.match.length + ' match ' + (D.match.length === 1 ? 'entry' : 'entries') + '</b>, <b>' + D.pit.length + ' pit ' + (D.pit.length === 1 ? 'entry' : 'entries') + '</b> and the pick list, for every phone and laptop.</p>' +
-      '<p class="mute small">This site cannot bring them back. Download the CSVs first if you might need them. The match schedule stays.</p>' +
+      '<p class="mute small">Download the CSVs first if you might need them: Tools → Import CSV can put the entries back (not the pick list). The match schedule stays.</p>' +
       '<span class="lbl">Admin password</span><input id="wipepw" class="inp" type="password" placeholder="Admin password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">' +
       '<label class="show"><input type="checkbox" id="wipeok"> I understand everything will be deleted</label><p class="err" id="wipeerr"></p>' +
       '<div class="askrow"><button type="button" class="btn ghost" data-no="1">Cancel</button><button type="button" class="btn wipe" id="wipebtn" disabled>Delete everything</button></div></div>';
@@ -421,15 +422,216 @@
       N.toast('Downloading ' + name);
     } catch (e) { N.modal(name, '<textarea class="inp mono" rows="10" readonly>' + esc(text) + '</textarea>'); }
   }
-  function importBatches(entries, done, acc) {
+  function importBatches(entries, done, acc, prog) {
     acc = acc || { saved: 0, dup: 0, bad: 0 };
     if (!entries.length) { done(null, acc); return; }
     N.api('submit', { token: N.adminTok(), entries: entries.slice(0, 50) }, function (err, r) {
       if (err) { done(err, acc); return; }
       acc.saved += (r.saved || []).length; acc.dup += (r.dup || []).length; acc.bad += (r.bad || []).length;
-      importBatches(entries.slice(50), done, acc);
+      if (prog) prog(acc);
+      importBatches(entries.slice(50), done, acc, prog);
     });
   }
+
+  /* ---------- Import CSV ----------
+     Takes the Match / Pit CSVs from Export (to put back wiped or lost entries) or a sheet filled in by hand
+     (lots of entries fast). Columns are found by their Export name or the short field name (hp, pos, ...), in any
+     order. A row without an Entry id gets one made from what is in it, so importing the same file twice adds nothing. */
+  var imp = null, impMsg = '', impBad = false, impBusy = false, dragN = 0;
+  var CSV_EXTRA = { 'tap log': 'log', log: 'log', 'saved at': 'ts', ts: 'ts', 'entry id': 'id', id: 'id' };
+  var CSV_QUIET = ['points (this robot)', 'cores', 'golden cores', 'star pole points', 'level up points', 'foul points given', 'cycle time (s)', 'type', 'v', 'rcv', 'upd', 'del'];
+  var CSV_SHARED = { team: 1, scout: 1, n: 1, end: 1, ovr: 1 };   // in both match and pit entries
+  var CSV_YES = { yes: 1, y: 1, 'true': 1, '1': 1, x: 1, '✓': 1, '✔': 1 }, CSV_NO = { no: 1, n: 1, 'false': 1, '0': 1 };
+
+  function hkey(s) { return N.trim(s).toLowerCase().replace(/\s+/g, ' '); }
+  function nOf(s, ch) { return String(s).split(ch).length - 1; }
+  function parseCsv(text) {
+    var first = text.split(/\r?\n/, 1)[0], sep = nOf(first, ';') > nOf(first, ',') ? ';' : ',';
+    if (nOf(first, '\t') > nOf(first, sep)) sep = '\t';
+    var rows = [], row = [], cell = '', q = false, i, c;
+    for (i = 0; i < text.length; i++) {
+      c = text.charAt(i);
+      if (q) {
+        if (c !== '"') cell += c;
+        else if (text.charAt(i + 1) === '"') { cell += '"'; i++; }
+        else q = false;
+      } else if (c === '"' && cell === '') q = true;
+      else if (c === sep) { row.push(cell); cell = ''; }
+      else if (c === '\r' || c === '\n') {
+        if (c === '\r' && text.charAt(i + 1) === '\n') i++;
+        row.push(cell); rows.push(row); row = []; cell = '';
+      } else cell += c;
+    }
+    if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+    return rows;
+  }
+  function colMap(type) { var m = {}; N.each(N.fieldsOf(type), function (f) { m[hkey(f.k)] = f; m[hkey(f.l)] = f; }); return m; }
+  function csvType(head) {
+    var best = '', top = 0, tie = false;
+    N.each(['match', 'pit'], function (t) {
+      var m = colMap(t), n = 0;
+      N.each(head, function (h) { var f = m[hkey(h)]; if (f && !CSV_SHARED[f.k]) n++; });
+      if (n > top) { top = n; best = t; tie = false; } else if (n && n === top) tie = true;
+    });
+    return tie ? '' : best;
+  }
+  function whole(s) { s = String(s).replace(/\.0+$/, ''); return /^\d+$/.test(s) ? parseInt(s, 10) : null; }
+  function heatVal(s) {
+    var G = N.HM_N, a = N.hmZeros(), bad = '';
+    if (s.length === G * G && /^\d+$/.test(s)) return { v: N.hmEncode(N.hmDecode(s)) || undefined };
+    N.each(s.split(/[\s,;]+/), function (tk) {
+      if (!tk || bad) return;
+      var m = /^([A-Za-z])(\d{1,2}):(\d)$/.exec(tk), col = m ? 'ABCDEFGHIJKL'.indexOf(m[1].toUpperCase()) : -1, row = m ? N.num(m[2]) : 0;
+      if (col < 0 || col >= G || row < 1 || row > G) { bad = tk; return; }
+      a[(row - 1) * G + col] = N.num(m[3]);
+    });
+    return bad ? { err: 'tiles look like A1:2 (column A, row 1, painted twice)' } : { v: N.hmEncode(a) || undefined };
+  }
+  /* One cell -> { v: stored value } (v undefined = leave it out) or { err: what to write instead } */
+  function csvVal(f, s) {
+    var low = hkey(s), n, m, i, lo, hi;
+    if (f.t === 'text' || f.t === 'str') return { v: s };
+    if (f.t === 'heat') return heatVal(s);
+    if (f.t === 'chk') return CSV_YES.hasOwnProperty(low) ? { v: 1 } : CSV_NO.hasOwnProperty(low) ? { v: 0 } : { err: 'use Yes or No' };
+    if (f.t === 'seg') {
+      for (i = 0; i < f.o.length; i++) if (hkey(f.o[i].l) === low || hkey(f.o[i].v) === low) return { v: f.o[i].v };
+      return { err: 'use ' + f.o.map(function (o) { return o.l; }).join(', ') };
+    }
+    if (f.t === 'rate') {
+      for (i = 0; i < N.RATE_WORD.length; i++) if (hkey(N.RATE_WORD[i]) === low) return { v: i };
+      n = whole(s);
+      return n !== null && n <= 5 ? { v: n } : { err: 'use 0 to 5' };
+    }
+    if (f.k === 'sbt' && (m = /^(\d{1,2}):(\d\d)(:00)?$/.exec(s))) return { v: N.num(m[1]) * 60 + N.num(m[2]) };   // 1:30 (Excel makes it 1:30:00)
+    lo = f.k === 'team' || f.k === 'match' ? 1 : 0;
+    hi = f.k === 'match' ? 999 : f.t === 'count' ? 99 : 99999;
+    n = whole(s);
+    return n !== null && n >= lo && n <= hi ? { v: n } : { err: 'use a whole number from ' + lo + ' to ' + hi };
+  }
+  function rowHash(e) {
+    var keys = [], s = '', h1 = 0x811c9dc5, h2 = 5381, i, c, k;
+    for (k in e) if (e.hasOwnProperty(k)) keys.push(k);
+    keys.sort();
+    N.each(keys, function (key) { s += key + '=' + e[key] + '|'; });
+    for (i = 0; i < s.length; i++) {
+      c = s.charCodeAt(i);
+      h1 ^= c; h1 = (h1 + (h1 << 1) + (h1 << 4) + (h1 << 7) + (h1 << 8) + (h1 << 24)) >>> 0;   // FNV-1a
+      h2 = ((h2 << 5) + h2 + c) >>> 0;                                                         // djb2
+    }
+    return h1.toString(36) + '-' + h2.toString(36);
+  }
+  function csvRow(type, cols, cells) {
+    var e = { type: type, v: 2 }, errs = [], errK = {}, id = '', ts = 0, j, c, s, r;
+    for (j = 0; j < cols.length; j++) {
+      c = cols[j]; s = N.trim(cells[j]);
+      if (!c || s === '') continue;
+      if (/^'[=+\-@]/.test(s)) s = s.slice(1);   // Export puts ' before = + - @ so spreadsheets do not run them
+      if (c.k === 'id') { if (/^[A-Za-z0-9_-]{6,40}$/.test(s)) id = s; }
+      else if (c.k === 'ts') { ts = Date.parse(s); if (isNaN(ts)) ts = /^\d{12,14}$/.test(s) ? parseInt(s, 10) : 0; }
+      else if (c.k === 'log') e.log = s;
+      else {
+        r = csvVal(c.f, s);
+        if (r.err) { errK[c.k] = 1; errs.push(c.f.l + ' "' + (s.length > 24 ? s.slice(0, 24) + '…' : s) + '": ' + r.err); }
+        else if (r.v !== undefined) e[c.k] = r.v;
+      }
+    }
+    if (!e.team && !errK.team) errs.push('no Team #');
+    if (type === 'match') {
+      if (!e.match && !errK.match) errs.push('no Match #');
+      if (!e.pos && !errK.pos) errs.push('no Position (R1, R2, B1 or B2)');
+    }
+    if (errs.length) return { errs: errs };
+    if (type === 'match' && !e.mtype) e.mtype = 'Q';
+    if (!e.scout) e.scout = 'CSV import';
+    e.id = id || 'csv' + rowHash(e);
+    e.ts = ts > 0 ? ts : Date.now();
+    return { e: e };
+  }
+  function csvLoad(name, text) {
+    text = String(text).replace(/^﻿/, '');
+    if (text.indexOf('\u0000') >= 0) { csvFail('"' + name + '" is not a CSV file.'); return; }
+    var rows = parseCsv(text), hi = -1, i, r;
+    for (i = 0; i < rows.length; i++) if (N.trim(rows[i].join(''))) { hi = i; break; }
+    if (hi < 0) { csvFail('"' + name + '" is empty.'); return; }
+    var head = rows[hi], type = csvType(head);
+    if (!type) { csvFail('Could not tell if "' + name + '" has match or pit entries. Its first row needs the column names, like the Match CSV or Pit CSV from Export or a template.'); return; }
+    var map = colMap(type), cols = [], ignored = [], hasTeam = false;
+    N.each(head, function (h) {
+      var k = hkey(h), f = map[k];
+      if (f) { cols.push({ k: f.k, f: f }); if (f.k === 'team') hasTeam = true; }
+      else if (CSV_EXTRA[k]) cols.push({ k: CSV_EXTRA[k] });
+      else { cols.push(null); if (k && CSV_QUIET.indexOf(k) < 0) ignored.push(N.trim(h)); }
+    });
+    if (!hasTeam) { csvFail('"' + name + '" has no Team # column.'); return; }
+    var ready = [], probs = [], seen = {}, rep = 0, n = 0;
+    for (i = hi + 1; i < rows.length; i++) {
+      if (!N.trim(rows[i].join(''))) continue;
+      n++;
+      r = csvRow(type, cols, rows[i]);
+      if (r.errs) probs.push('Row ' + (i + 1) + ': ' + r.errs.join('; '));
+      else if (seen[r.e.id]) rep++;
+      else { seen[r.e.id] = 1; ready.push(r.e); }
+    }
+    if (!n) { csvFail('"' + name + '" has the column names but no rows under them.'); return; }
+    imp = { name: name, type: type, n: n, ready: ready, probs: probs, ignored: ignored, rep: rep };
+    impMsg = ''; impBad = false; paintCsv();
+  }
+  function csvFail(m) { imp = null; impMsg = m; impBad = true; paintCsv(); }
+  function readCsvFile(file) {
+    if (!file || impBusy) return;
+    var name = file.name || 'file';
+    if (/\.(xlsx?|xlsm|ods|numbers)$/i.test(name)) { csvFail('"' + name + '" is a spreadsheet, not a CSV. Save it as CSV first: Excel: Save As, CSV UTF-8. Google Sheets: File, Download, CSV.'); return; }
+    if (file.size > 3000000) { csvFail('"' + name + '" is too big for a scouting CSV. Is it the right file?'); return; }
+    function read(enc) {
+      var fr = new FileReader();
+      fr.onload = function () {
+        var text = String(fr.result || '');
+        if (enc === 'utf-8' && text.indexOf('�') >= 0) { read('windows-1252'); return; }   // Excel's plain "CSV" is not UTF-8
+        csvLoad(name, text);
+      };
+      fr.onerror = function () { csvFail('"' + name + '" could not be read.'); };
+      fr.readAsText(file, enc);
+    }
+    read('utf-8');
+  }
+  /* Redraw just the Import CSV card (keeps whatever is typed in the other boxes); from another tab, open Tools. */
+  function paintCsv() {
+    var c = N.$('csvcard');
+    if (view === 'tools' && c) { c.outerHTML = csvCard(); return; }
+    view = 'tools'; render();
+    c = N.$('csvcard'); if (c && c.scrollIntoView) c.scrollIntoView();
+  }
+  function csvCard() {
+    var h = '<div class="card framed" id="csvcard"><h2>Import CSV</h2>', R, P;
+    if (imp) {
+      R = imp.ready.length; P = imp.probs.length;
+      h += '<p><b>' + esc(imp.name) + '</b><br><span class="mute small">' + (imp.type === 'pit' ? 'Pit' : 'Match') + ' entries · ' + imp.n + ' row' + (imp.n === 1 ? '' : 's') + '</span></p>' +
+        kv('Ready to import', R) + (imp.rep ? kv('Same row twice (left out)', imp.rep) : '') + (P ? kv('Rows with a problem (left out)', P) : '');
+      if (P) {
+        h += '<ul class="csvprob small">';
+        N.each(imp.probs.slice(0, 8), function (p) { h += '<li>' + esc(p) + '</li>'; });
+        h += (P > 8 ? '<li>…and ' + (P - 8) + ' more</li>' : '') + '</ul>';
+      }
+      if (imp.ignored.length) h += '<p class="mute small">Columns not used: ' + esc(imp.ignored.slice(0, 6).join(', ')) + (imp.ignored.length > 6 ? ' and ' + (imp.ignored.length - 6) + ' more' : '') + '.</p>';
+      h += '<p class="mute small">Entries already on the server are skipped' + (P ? ', so you can fix those rows and drop the whole file in again.' : '.') + '</p><div class="btnrow">' +
+        (R ? '<button type="button" class="btn small" id="csvgo" data-act="csvGo">Import ' + R + ' ' + (R === 1 ? 'entry' : 'entries') + '</button>' : '') +
+        '<button type="button" class="btn ghost small" data-act="csvCancel">' + (R ? 'Cancel' : 'Choose another file') + '</button></div><p class="mute small" id="csvprog"></p>';
+    } else {
+      h += '<p class="mute small">Bring entries back after a wipe, or add lots at once from a spreadsheet: drop in a Match or Pit CSV from Export, or a filled-in template. ' +
+        'Rows already on the server are skipped, so a file can go in twice. Deleted one entry by mistake? Use Entries → Show deleted.</p>' +
+        '<label class="dropzone" id="dropzone" for="csvfile"><input type="file" id="csvfile" accept=".csv,.tsv,.txt,text/csv,text/comma-separated-values,text/plain,application/vnd.ms-excel">' +
+        '<b>Drop a CSV file here</b><span>or tap to choose one</span></label>' +
+        '<div class="btnrow" style="margin-top:10px"><button type="button" class="btn ghost small" data-act="csvTpl" data-v="match">Match template</button><button type="button" class="btn ghost small" data-act="csvTpl" data-v="pit">Pit template</button></div>';
+    }
+    if (impMsg) h += '<p class="small ' + (impBad ? 'err' : 'okmsg') + '">' + esc(impMsg) + '</p>';
+    return h + '</div>';
+  }
+  function hasFiles(ev) {
+    var t = ev.dataTransfer && ev.dataTransfer.types, i;
+    for (i = 0; t && i < t.length; i++) if (t[i] === 'Files') return true;
+    return false;
+  }
+  function dropGlow(on) { var z = N.$('dropzone'); if (z) z.className = 'dropzone' + (on ? ' over' : ''); }
 
   /* ---------- actions ---------- */
   var ACT = {
@@ -446,7 +648,7 @@
     },
     lockadmin: function () { N.forget(true); D = null; msg = 'War Room locked.'; render(); },
     reload: function () { D = null; loadErr = ''; render(); },
-    view: function (el, v) { view = v; render(); window.scrollTo(0, 0); },
+    view: function (el, v) { view = v; impMsg = ''; render(); window.scrollTo(0, 0); },
     sort: function (el, k) { if (sort.k === k) sort.d = -sort.d; else { sort.k = k; sort.d = LOW_GOOD[k] ? 1 : -1; } render(); },
     team: function (el, t) { team = N.num(t); view = 'team'; render(); window.scrollTo(0, 0); },
     pickToggle: function (el, t) { var i = inList(D.picks.list, t); if (i >= 0) { D.picks.list.splice(i, 1); savePicks(); render(); } else addPick(t, false); },
@@ -504,6 +706,30 @@
         setTimeout(function () { D = null; view = 'tools'; render(); }, 900);
       });
     },
+    csvGo: function () {
+      if (!imp || impBusy || !imp.ready.length) return;
+      var total = imp.ready.length;
+      impBusy = true; N.busy('csvgo', true, 'Importing…'); N.setText('csvprog', 'Sending ' + total + '…');
+      importBatches(imp.ready, function (err, acc) {
+        impBusy = false;
+        if (err) {
+          if (err.code === 'auth' || err.code === 'admin') { imp = null; adminErr(err); return; }
+          N.busy('csvgo', false, 'Try again');
+          N.setText('csvprog', 'Stopped after ' + (acc.saved + acc.dup + acc.bad) + ' of ' + total + ': ' + err.msg + (err.net ? ' Check the internet,' : '') + ' then press Try again. Rows already saved are skipped.');
+          return;
+        }
+        impMsg = 'Imported ' + acc.saved + (acc.dup ? ', skipped ' + acc.dup + ' already on the server' : '') + (acc.bad ? ', ' + acc.bad + ' refused by the server' : '') + '.';
+        impBad = false; imp = null;
+        N.toast(impMsg);
+        D = null; view = 'tools'; render();
+      }, null, function (acc) { N.setText('csvprog', 'Sent ' + (acc.saved + acc.dup + acc.bad) + ' of ' + total + '…'); });
+    },
+    csvCancel: function () { if (impBusy) return; imp = null; impMsg = ''; paintCsv(); },
+    csvTpl: function (el, t) {
+      var head = [];
+      N.each(N.fieldsOf(t), function (f) { head.push(f.l); });
+      download('nrl138-' + t + '-template.csv', head.map(csvCell).join(',') + '\r\n');
+    },
     schedSave: function () {
       var text = N.$('schedbox').value, p = parseSchedule(text);
       if (!p.n && N.trim(text)) { N.setText('schedmsg', 'No matches found. Each line needs a match number and 4 team numbers.'); return; }
@@ -520,6 +746,7 @@
 
   function onInput(ev) {
     var t = ev.target; if (!t || !t.getAttribute) return;
+    if (t.id === 'csvfile') { if (ev.type === 'change') { var file = t.files && t.files[0]; t.value = ''; readCsvFile(file); } return; }
     var k = t.getAttribute('data-ek');
     if (k && edit) { if (t.getAttribute('data-num')) { var n = parseInt(t.value, 10); if (isNaN(n)) delete edit[k]; else edit[k] = n; } else edit[k] = t.value; return; }
     if (t.getAttribute('data-q')) { ef.q = t.value; var box = N.$('entrylist'); if (box) box.innerHTML = entryList(); return; }
@@ -537,6 +764,19 @@
       app.addEventListener('keydown', function (ev) {
         if (ev.keyCode !== 13 || !ev.target) return;
         if (ev.target.id === 'admpw') ACT.login(); else if (ev.target.id === 'pickin') ACT.pickAdd();
+      }, false);
+      /* A CSV dropped anywhere in the War Room goes to Tools → Import CSV (and the browser does not open it). */
+      window.addEventListener('dragenter', function (ev) { if (hasFiles(ev)) { dragN++; dropGlow(true); } }, false);
+      window.addEventListener('dragleave', function (ev) { if (hasFiles(ev) && --dragN <= 0) { dragN = 0; dropGlow(false); } }, false);
+      window.addEventListener('dragover', function (ev) { if (hasFiles(ev)) { ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; } }, false);
+      window.addEventListener('drop', function (ev) {
+        if (!hasFiles(ev)) return;
+        ev.preventDefault(); dragN = 0; dropGlow(false);
+        if (!D || !N.adminTok()) { N.toast('Open the War Room first, then drop the CSV.'); return; }
+        if (view === 'edit') { N.toast('Save or cancel the edit first.'); return; }
+        var fs = ev.dataTransfer.files;
+        if (fs.length > 1) N.toast('One file at a time: using ' + fs[0].name);
+        readCsvFile(fs[0]);
       }, false);
     }
     render();
