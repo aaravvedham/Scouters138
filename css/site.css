@@ -303,3 +303,12 @@ td.l { text-align: left; }
 .hmpair > div { -webkit-box-flex: 1; flex: 1 1 40%; min-width: 140px; max-width: 360px; margin: 6px; }
 .hmpair .lbl { margin-top: 0; }
 .hmmini { max-width: 240px; margin-top: 8px; }
+/* War Room: Import CSV */
+.dropzone { position: relative; display: block; margin-top: 4px; padding: 26px 16px; border: 2px dashed var(--line2); border-radius: 12px; text-align: center; cursor: pointer; background: rgba(255,255,255,.03); }
+.dropzone b { display: block; font: bold 16px var(--head); letter-spacing: .06em; color: var(--steel); }
+.dropzone span { display: block; margin-top: 4px; color: var(--mute); font-size: 14px; }
+.dropzone.over { border-color: var(--orange); background: rgba(255,138,31,.12); }
+.dropzone input { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+.csvprob { margin: 8px 0 12px; padding-left: 20px; color: #FF9AA0; }
+.csvprob li { margin: 3px 0; }
+.okmsg { color: var(--ok); font-weight: 600; }
