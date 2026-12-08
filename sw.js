@@ -1,6 +1,6 @@
 /* Offline cache: the site opens even with no signal. Pages and code come from the network when it answers
    within 4 seconds (so updates show up), otherwise from the cache. Scouting data is never cached here. */
-var CACHE = 'nrl138-v2';
+var CACHE = 'nrl138-v3';
 var FILES = ['./', 'index.html', 'match.html', 'pit.html', 'sync.html', 'admin.html', 'config.js', 'manifest.json',
   'css/site.css', 'js/core.js', 'js/arena.js', 'js/home.js', 'js/match.js', 'js/pit.js', 'js/sync.js', 'js/admin.js',
   'img/emblem.png', 'img/icon-96.png', 'img/icon-192.png', 'img/icon-512.png'];
